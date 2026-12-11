@@ -17,9 +17,130 @@ st.info("Unofficial assessment tool. Verify methodology and contractual conditio
 def money(x):
     return f"DKK {x:,.0f}"
 
+from uuid import uuid4
+import math
+
+DEFAULTS = dict(industry=list(INDUSTRIES)[1], sam=100., cagr=10., trl=4.,
+    time=4., investment=50., barriers=4., coverage=5., strength=5., margin=65.,
+    effective_year=date.today().year, effective_date="", reference="", invention="",
+    patent="", jurisdictions="", field="", territory="Worldwide", ip=list(BIG)[1], notes="")
+LIMITS = dict(sam=(0,10000), cagr=(-20,50), trl=(1,9), time=(0,20),
+    investment=(1,500), barriers=(0,8), coverage=(1,9), strength=(1,9),
+    margin=(0,100), effective_year=(2000,2100))
+
+def snapshot():
+    return {k: st.session_state.get(k, v) for k,v in DEFAULTS.items()}
+
+def restore(values):
+    for k,v in values.items():
+        st.session_state[k] = v
+        if k in LIMITS and k != "effective_year":
+            st.session_state[k+"_slider"] = v
+
+def save_active():
+    st.session_state.cases[st.session_state.active_case]["values"] = snapshot()
+
+def new_case(name, values):
+    key = uuid4().hex
+    st.session_state.cases[key] = {"name": name, "values": dict(values)}
+    st.session_state.active_case = key
+    st.session_state.case_picker = key
+    restore(values)
+
+def switch_case():
+    save_active()
+    key = st.session_state.case_picker
+    st.session_state.active_case = key
+    restore(st.session_state.cases[key]["values"])
+
+def add_case():
+    save_active()
+    new_case(st.session_state.case_name.strip() or "Untitled case", DEFAULTS)
+
+def duplicate_case():
+    save_active()
+    current = st.session_state.cases[st.session_state.active_case]
+    new_case(current["name"] + " (copy)", current["values"])
+
+def rename_case():
+    name = st.session_state.case_name.strip()
+    if name:
+        st.session_state.cases[st.session_state.active_case]["name"] = name
+
+def delete_case():
+    del st.session_state.cases[st.session_state.active_case]
+    if not st.session_state.cases:
+        new_case("Case 1", DEFAULTS)
+    else:
+        key = next(iter(st.session_state.cases))
+        st.session_state.active_case = key
+        st.session_state.case_picker = key
+        restore(st.session_state.cases[key]["values"])
+
 def reset():
-    for key in list(st.session_state):
-        del st.session_state[key]
+    restore(DEFAULTS)
+
+def import_library():
+    try:
+        upload = st.session_state.library_upload
+        if upload is None or upload.size > 2_000_000:
+            raise ValueError("Select a JSON library under 2 MB.")
+        data = json.loads(upload.getvalue())
+        if data["format"] != "licensing-case-library-v1":
+            raise ValueError("Unsupported library format.")
+        entries = data["cases"]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 200:
+            raise ValueError("Library must contain 1–200 cases.")
+        validated = []
+        for entry in entries:
+            name = entry["name"]
+            if not isinstance(name, str) or not name.strip() or len(name)>200:
+                raise ValueError("Invalid case name.")
+            values = dict(DEFAULTS)
+            for k,v in entry["values"].items():
+                if k not in DEFAULTS:
+                    continue
+                if k in LIMITS:
+                    lo,hi = LIMITS[k]
+                    if type(v) not in (int,float) or not math.isfinite(v) or not lo <= v <= hi:
+                        raise ValueError("Invalid value for " + k)
+                    v = int(v) if k=="effective_year" else float(v)
+                elif not isinstance(v,str) or len(v)>20000:
+                    raise ValueError("Invalid text for " + k)
+                if k=="industry" and v not in INDUSTRIES or k=="ip" and v not in BIG:
+                    raise ValueError("Invalid category.")
+                values[k]=v
+            validated.append((name,values))
+        save_active()
+        for name,values in validated:
+            new_case(name,values)
+        st.session_state.library_message = f"Imported {len(validated)} cases; existing cases retained."
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+        st.session_state.library_message = "Import failed: " + str(exc)
+
+if "cases" not in st.session_state:
+    st.session_state.cases = {}
+    new_case("Case 1", snapshot())
+
+with st.sidebar:
+    st.header("Case Manager")
+    st.selectbox("Active case", list(st.session_state.cases), key="case_picker",
+        format_func=lambda k: st.session_state.cases[k]["name"], on_change=switch_case)
+    st.text_input("Case name (use anonymised labels)", key="case_name", max_chars=200)
+    a,b = st.columns(2)
+    a.button("New case", on_click=add_case)
+    b.button("Duplicate", on_click=duplicate_case)
+    a.button("Rename", on_click=rename_case)
+    with st.expander("Delete active case"):
+        st.button("Confirm delete", on_click=delete_case)
+    st.caption("Edits are saved automatically in this session. Download your library before closing the app.")
+    with st.expander("Import case library"):
+        st.file_uploader("JSON library", type=["json"], key="library_upload")
+        st.button("Import and merge", on_click=import_library)
+        if "library_message" in st.session_state:
+            st.write(st.session_state.library_message)
+    st.divider()
+
 
 def control(label, key, lo, hi, default, step, help_text=None):
     """A number field and slider that keep one another in sync."""
@@ -43,7 +164,7 @@ def control(label, key, lo, hi, default, step, help_text=None):
 with st.sidebar:
     st.header("Assessment inputs")
     st.button("Reset assessment", on_click=reset)
-    industry = st.selectbox("Industry", list(INDUSTRIES), index=1)
+    industry = st.selectbox("Industry", list(INDUSTRIES), key="industry")
     st.subheader("Supply & demand")
     sam = control("SAM (million DKK/year)", "sam", 0, 10000, 100, 5,
                   "Serviceable addressable market, not projected company sales.")
@@ -200,15 +321,15 @@ with tab_preview:
     st.caption("Draft commercial preview · Not a signed agreement")
     st.warning("Use placeholders only on public deployments. Do not enter confidential invention or personal contact information.")
     with st.expander("Agreement details (optional)"):
-        effective_year = st.number_input("Effective calendar year", min_value=2000, max_value=2100, value=date.today().year)
-        effective_date = st.text_input("Effective date", placeholder="[Insert Date]")
-        reference = st.text_input("DTU reference", placeholder="[Insert DTU Reference number]")
-        invention = st.text_input("Invention title", placeholder="[Insert Invention (NoI) title]")
-        patent = st.text_input("Patent application number and title", placeholder="[Insert]")
-        jurisdictions = st.text_input("Additional filing jurisdictions")
-        field = st.text_input("Field of use", placeholder="[Insert defined field]")
-        territory = st.text_input("Territory", value="Worldwide")
-    ip = st.selectbox("Big Business Windfall IP value category", list(BIG), index=1,
+        effective_year = st.number_input("Effective calendar year", min_value=2000, max_value=2100, key="effective_year")
+        effective_date = st.text_input("Effective date", key="effective_date", placeholder="[Insert Date]")
+        reference = st.text_input("DTU reference", key="reference", placeholder="[Insert DTU Reference number]")
+        invention = st.text_input("Invention title", key="invention", placeholder="[Insert Invention (NoI) title]")
+        patent = st.text_input("Patent application number and title", key="patent", placeholder="[Insert]")
+        jurisdictions = st.text_input("Additional filing jurisdictions", key="jurisdictions")
+        field = st.text_input("Field of use", key="field", placeholder="[Insert defined field]")
+        territory = st.text_input("Territory", key="territory")
+    ip = st.selectbox("Big Business Windfall IP value category", list(BIG), key="ip",
         help="Select the contractual category for the cover sheet, not a future turnover scenario.")
     big_payment = BIG[ip]
     minimum = "USA and EP (validated in at least 5 EP countries at the choice of Licensee or unitary patent)."
@@ -303,9 +424,9 @@ with tab_preview:
                        file_name="model-b1-cover-sheet.pdf", mime="application/pdf")
     st.download_button("Download printable cover sheet (HTML)", html_doc, file_name="model-b1-cover-sheet.html", mime="text/html")
 
-notes = st.text_area("Optional assessment notes (avoid confidential information)")
+notes = st.text_area("Optional assessment notes (avoid confidential information)", key="notes")
 report = dict(
-    version="1.3", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.4", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
                   big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
@@ -317,3 +438,18 @@ st.download_button(
     "Download assessment (JSON)", json.dumps(report, indent=2),
     file_name="licensing-assessment.json", mime="application/json",
 )
+
+save_active()
+with st.sidebar:
+    st.download_button("Download case library (JSON)",
+        json.dumps({"format":"licensing-case-library-v1", "cases":list(st.session_state.cases.values())}, indent=2, allow_nan=False),
+        file_name="licensing-case-library.json", mime="application/json")
+    with st.expander("Saved case overview"):
+        overview = []
+        for case in st.session_state.cases.values():
+            values = case["values"]
+            inputs = {k: values[k] for k in args}
+            royalty = calculate(**inputs)["royalty"]
+            overview.append({"Case":case["name"], "Royalty":f"{royalty:.2f}%",
+                "Buyout":money(buyout(inputs["sam"],royalty))})
+        st.dataframe(pd.DataFrame(overview), hide_index=True)
