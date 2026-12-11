@@ -9,10 +9,10 @@ from engine import (
     calculate, interpolate, weights, buyout, annual, exit_windfall,
 )
 
-st.set_page_config(page_title="University Licensing Calculator", page_icon="📐", layout="wide")
+st.set_page_config(page_title="University Licensing Calculator", page_icon="📐", layout="wide", initial_sidebar_state="expanded")
 st.title("University Licensing Calculator")
 st.caption("MODEL B1  /  FIXED BUYOUT  /  DANISH UNIVERSITY FRAMEWORK")
-st.info("Unofficial assessment tool. Verify methodology and contractual conditions with the university before relying on calculations.")
+st.caption("Unofficial tool · Verify final terms with the university · Use anonymised inputs only.")
 
 def money(x):
     return f"DKK {x:,.0f}"
@@ -57,7 +57,9 @@ def switch_case(picker_key):
 
 def add_case():
     save_active()
-    new_case("Case " + str(len(st.session_state.cases) + 1), DEFAULTS)
+    name = st.session_state.get("new_case_name", "").strip()
+    new_case(name or "Untitled assessment", DEFAULTS)
+    st.session_state.new_case_name = ""
 
 def duplicate_case():
     save_active()
@@ -72,7 +74,7 @@ def rename_case():
 def delete_case():
     del st.session_state.cases[st.session_state.active_case]
     if not st.session_state.cases:
-        new_case("Case 1", DEFAULTS)
+        new_case("Untitled assessment", DEFAULTS)
     else:
         key = next(iter(st.session_state.cases))
         st.session_state.active_case = key
@@ -123,7 +125,7 @@ def import_library():
 
 if "cases" not in st.session_state:
     st.session_state.cases = {}
-    new_case("Case 1", snapshot())
+    new_case("Untitled assessment", snapshot())
 
 with st.sidebar:
     st.header("Case Manager")
@@ -131,14 +133,17 @@ with st.sidebar:
     picker_key = "case_picker_" + "_".join(case_keys)
     st.selectbox("Active case", case_keys, index=case_keys.index(st.session_state.active_case), key=picker_key,
         format_func=lambda k: st.session_state.cases[k]["name"], on_change=switch_case, args=(picker_key,))
-    st.text_input("Case name (use anonymised labels)", key="case_name", max_chars=200)
-    a,b = st.columns(2)
-    a.button("New case", on_click=add_case)
-    b.button("Duplicate", on_click=duplicate_case)
-    a.button("Rename", on_click=rename_case)
+    st.text_input("Current case name", key="case_name", max_chars=200, on_change=rename_case,
+                  help="Use an anonymised reference. Press Enter to rename.")
+    with st.expander("Create a new case"):
+        st.text_input("New case name", key="new_case_name", max_chars=200, placeholder="e.g. Case 105 – Initial assessment")
+        st.button("Create case", on_click=add_case, type="primary", use_container_width=True)
+    st.button("Duplicate current case", on_click=duplicate_case, use_container_width=True)
     with st.expander("Delete active case"):
         st.button("Confirm delete", on_click=delete_case)
-    st.caption("Edits are saved automatically in this session. Download your library before closing the app.")
+    st.caption(f"{len(st.session_state.cases)} case(s) · Edits saved in this session only.")
+    library_slot = st.empty()
+    st.caption("Download your library before closing or refreshing.")
     with st.expander("Import case library"):
         st.file_uploader("JSON library", type=["json"], key="library_upload")
         st.button("Import and merge", on_click=import_library)
@@ -168,7 +173,9 @@ def control(label, key, lo, hi, default, step, help_text=None):
 
 with st.sidebar:
     st.header("Assessment inputs")
-    st.button("Reset assessment", on_click=reset)
+    with st.expander("Reset current assessment"):
+        st.caption("Resets inputs, agreement details and notes for this case only.")
+        st.button("Confirm reset", on_click=reset)
     industry = st.selectbox("Industry", list(INDUSTRIES), key="industry")
     st.subheader("Supply & demand")
     sam = control("SAM (million DKK/year)", "sam", 0, 10000, 100, 5,
@@ -204,8 +211,11 @@ for name, value, low, high in [
     if not low <= value <= high:
         st.warning(f"{name} outside the source matrix ({low}–{high}); nearest boundary used.")
 
+active_name = st.session_state.cases[st.session_state.active_case]["name"]
+st.subheader(active_name)
+st.caption(f"{industry} · Active assessment")
 col1, col2, col3, col4 = st.columns(4)
-col1.metric("Royalty", f"{rate:.2f}%")
+col1.metric("Royalty on net sales", f"{rate:.3f}%")
 col2.metric("Buyout after 36 months", money(price))
 col3.metric("Buyout within 36 months", money(price * .65))
 col4.metric("Maximum stacking", f"{result['stack']}%")
@@ -244,7 +254,8 @@ with tab_royalty:
                           margin=dict(l=20, r=20, t=20, b=20))
         st.plotly_chart(fig, use_container_width=True)
     st.subheader("Sensitivity analysis")
-    parameter = st.selectbox("Vary parameter", list(args)[1:])
+    parameter_labels = dict(sam="Addressable market (SAM)", cagr="Market growth (CAGR)", trl="Technology readiness (TRL)", time="Time to market", investment="Required investment", barriers="Entry barriers", coverage="IP coverage", strength="IP defensibility", margin="Profit margin")
+    parameter = st.selectbox("Vary parameter", list(args)[1:], format_func=lambda k: parameter_labels[k])
     bounds = {
         "sam": (5, 2500), "cagr": (2, 30), "trl": (1, 9),
         "time": (0, 8), "investment": (1, 500), "barriers": (0, 8),
@@ -257,7 +268,7 @@ with tab_royalty:
         x=xs, y=ys, mode="lines",
         line_shape="hv" if parameter == "margin" else "linear",
     ))
-    fig.update_layout(xaxis_title=parameter, yaxis_title="Royalty (%)", height=320)
+    fig.update_layout(xaxis_title=parameter_labels[parameter], yaxis_title="Royalty (%)", height=320)
     st.plotly_chart(fig, use_container_width=True)
 
 exit_schedule = [("Below 15 MDKK", exit_windfall(0)), ("15–35 MDKK", exit_windfall(15)), ("Above 35 MDKK", exit_windfall(36))]
@@ -425,13 +436,16 @@ with tab_preview:
         doc.build(story, onFirstPage=footer, onLaterPages=footer)
         return buffer.getvalue()
 
-    st.download_button("Download cover sheet (PDF)", cover_sheet_pdf(sections),
-                       file_name="model-b1-cover-sheet.pdf", mime="application/pdf")
-    st.download_button("Download printable cover sheet (HTML)", html_doc, file_name="model-b1-cover-sheet.html", mime="text/html")
+    import re
+    file_stem = re.sub(r"[^a-zA-Z0-9_-]+", "-", active_name).strip("-")[:80] or "assessment"
+    pdf_col, html_col = st.columns(2)
+    pdf_col.download_button("Download cover sheet (PDF)", cover_sheet_pdf(sections),
+                       file_name=file_stem+"-cover-sheet.pdf", mime="application/pdf", type="primary", use_container_width=True)
+    html_col.download_button("Download cover sheet (HTML)", html_doc, file_name=file_stem+"-cover-sheet.html", mime="text/html", use_container_width=True)
 
 notes = st.text_area("Optional assessment notes (avoid confidential information)", key="notes")
 report = dict(
-    version="1.4.1", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.5", case_name=active_name, cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
                   big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
@@ -441,20 +455,20 @@ report = dict(
 )
 st.download_button(
     "Download assessment (JSON)", json.dumps(report, indent=2),
-    file_name="licensing-assessment.json", mime="application/json",
+    file_name=file_stem+"-assessment.json", mime="application/json",
 )
 
 save_active()
 with st.sidebar:
-    st.download_button("Download case library (JSON)",
+    library_slot.download_button("Download case library (JSON)",
         json.dumps({"format":"licensing-case-library-v1", "cases":list(st.session_state.cases.values())}, indent=2, allow_nan=False),
-        file_name="licensing-case-library.json", mime="application/json")
+        file_name="licensing-case-library.json", mime="application/json", use_container_width=True)
     with st.expander("Saved case overview"):
         overview = []
         for case in st.session_state.cases.values():
             values = case["values"]
             inputs = {k: values[k] for k in args}
             royalty = calculate(**inputs)["royalty"]
-            overview.append({"Case":case["name"], "Royalty":f"{royalty:.2f}%",
-                "Buyout":money(buyout(inputs["sam"],royalty))})
+            overview.append({"Case":case["name"], "Royalty":f"{royalty:.3f}%",
+                "Buyout after 36 months":money(buyout(inputs["sam"],royalty))})
         st.dataframe(pd.DataFrame(overview), hide_index=True)
