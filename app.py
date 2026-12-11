@@ -52,7 +52,7 @@ with st.sidebar:
     trl = control("TRL", "trl", 1, 9, 4, 1)
     time = control("Time to market (years)", "time", 0, 20, 4, .5)
     st.subheader("Required effort")
-    investment = control("Investment requirements (million DKK)", "investment", 0, 5000, 50, 1)
+    investment = control("Investment requirements (million DKK)", "investment", 1, 500, 50, 1)
     barriers = control("Entry barriers (0 easy, 8 hard)", "barriers", 0, 8, 4, .5)
     st.subheader("IP position")
     coverage = control("IP coverage (1–9)", "coverage", 1, 9, 5, 1,
@@ -80,7 +80,7 @@ for name, value, low, high in [
 
 col1, col2, col3, col4 = st.columns(4)
 col1.metric("Royalty", f"{rate:.2f}%")
-col2.metric("Fixed buyout", money(price))
+col2.metric("Buyout after 36 months", money(price))
 col3.metric("Buyout within 36 months", money(price * .65))
 col4.metric("Maximum stacking", f"{result['stack']}%")
 
@@ -134,63 +134,30 @@ with tab_royalty:
     fig.update_layout(xaxis_title=parameter, yaxis_title="Royalty (%)", height=320)
     st.plotly_chart(fig, use_container_width=True)
 
+exit_schedule = [("Below 15 MDKK", exit_windfall(0)), ("15–35 MDKK", exit_windfall(15)), ("Above 35 MDKK", exit_windfall(36))]
+taf_schedule = [(str(y) if y < 5 else "5 onwards", annual(y, 0, rate)[0]) for y in range(6)]
+
 with tab_buyout:
     st.subheader("Fixed IP buyout")
     st.write("The fixed price is based on the royalty rate and SAM when the agreement is signed (Table 8, page 19).")
-    months = st.number_input("Months from signing to buyout", min_value=0, value=24)
-    selected_price = price * (.65 if months <= 36 else 1)
-    st.metric("Scenario buyout price", money(selected_price))
-    st.caption("35% discount through month 36 inclusive (implementation assumption).")
-    st.subheader("Windfall payments")
-    valuation = st.number_input(
-        "Company valuation at qualifying change of control (million DKK)",
-        min_value=0.0, value=25.0,
-    )
-    change = st.checkbox("Qualifying change of control occurs")
-    ip = st.selectbox(
-        "IP value category", list(BIG), index=1,
-        help="Incremental: limited impact; moderate: important component; radical: essential market-blocking IP.",
-    )
-    turnover = st.number_input(
-        "Annual company turnover (million DKK)", min_value=0.0, value=100.0,
-    )
-    exit_payment = exit_windfall(valuation)
-    big_payment = BIG[ip]
     a, b = st.columns(2)
-    a.metric("Exit windfall if triggered", money(exit_payment))
-    b.metric("Big business windfall if triggered", money(big_payment))
-    st.write("Scenario windfalls:",
-             money((exit_payment if change else 0) +
-                   (big_payment if turnover > 250 else 0)))
-    st.caption(
-        "Exit requires a qualifying change of control. Big-business windfall requires "
-        "annual turnover strictly above DKK 250m. Confirm exact triggers and timing "
-        "in the signed agreement. Tables 9–10, page 20."
-    )
+    a.metric("Within 36 months", money(price * .65))
+    b.metric("After 36 months", money(price))
+    st.caption("35% discount through month 36 inclusive (implementation assumption).")
+    st.subheader("Exit Windfall Payment")
+    st.dataframe(pd.DataFrame([(label, money(amount)) for label, amount in exit_schedule],
+        columns=["Business valuation at exit", "Windfall payment"]), hide_index=True, use_container_width=True)
+    st.caption("Payable upon a qualifying change of control; confirm contractual triggers.")
+    st.subheader("Big Business Windfall Payment")
+    st.dataframe(pd.DataFrame([(label, money(amount)) for label, amount in BIG.items()],
+        columns=["IP value category", "Windfall payment"]), hide_index=True, use_container_width=True)
+    st.caption("Annual turnover strictly above DKK 250m; confirm exact triggers and timing in the signed agreement. Tables 9–10, page 20.")
 
 with tab_fees:
-    st.subheader("Technology Access Fee & royalties")
-    sales = st.number_input(
-        "Annual licensed net sales (DKK)", min_value=0.0,
-        value=1_000_000.0, step=100_000.0,
-    )
-    year = st.number_input("Agreement year", min_value=0, value=3)
-    fee, gross, extra, total = annual(year, sales, rate)
-    a, b, c = st.columns(3)
-    a.metric("TAF", money(fee))
-    b.metric("Additional royalty after TAF", money(extra))
-    c.metric("Total annual payment", money(total))
-    st.caption(
-        "Assumes active licence. TAF is credited against same-year royalty. "
-        "Excludes patent expenses, sublicensing and windfalls."
-    )
-    st.dataframe(
-        pd.DataFrame(
-            [(y, *annual(y, sales, rate)) for y in range(11)],
-            columns=["Year", "TAF", "Gross royalty", "Additional royalty", "Total payment"],
-        ),
-        hide_index=True, use_container_width=True,
-    )
+    st.subheader("Technology Access Fee")
+    st.dataframe(pd.DataFrame([(label, money(amount)) for label, amount in taf_schedule],
+        columns=["Calendar year relative to effective year (year 0)", "Annual TAF"]), hide_index=True, use_container_width=True)
+    st.caption("TAF is credited against same-year royalty under the active licence.")
 
 with tab_method:
     st.subheader("Original royalty matrices")
@@ -241,6 +208,9 @@ with tab_preview:
         jurisdictions = st.text_input("Additional filing jurisdictions")
         field = st.text_input("Field of use", placeholder="[Insert defined field]")
         territory = st.text_input("Territory", value="Worldwide")
+    ip = st.selectbox("Big Business Windfall IP value category", list(BIG), index=1,
+        help="Select the contractual category for the cover sheet, not a future turnover scenario.")
+    big_payment = BIG[ip]
     minimum = "USA and EP (validated in at least 5 EP countries at the choice of Licensee or unitary patent)."
     details = [
         ("Effective Date", effective_date or "[Insert Date]"),
@@ -262,7 +232,7 @@ with tab_preview:
         ("Exit Windfall Payment", "Business Valuation at exit / Windfall Payment\n<15 MDKK — 375 KDKK\n15–35 MDKK — 750 KDKK\n>35 MDKK — 1.5 MDKK"),
         ("Big Business Windfall Payment", money(big_payment)),
     ]
-    st.caption("Big Business Windfall IP category: " + ip + " (change in Buyout & windfalls). Equity omitted; upfront payment fixed at zero under the current calculator scope.")
+    st.caption("Big Business Windfall IP category: " + ip + " (selected above). Equity omitted; upfront payment fixed at zero under the current calculator scope.")
     contacts = [
         ("Licensor Contact – General & Financial Notices", "Technical University of Denmark\nDTU Legal and Technology Transfer\nAtt.: Contract Management\nAnker Engelunds Vej 101\nDK-2800 Kongens Lyngby, Denmark\nE-mail: AOR-Patent-Financial@dtu.dk"),
         ("Licensor Contact – Invention-Related Notices", "Technical University of Denmark\nDTU Legal and Technology Transfer\nAtt.: Patent Administration\nAnker Engelunds Vej 101\nDK-2800 Kongens Lyngby, Denmark\nE-mail: patentadm@dtu.dk"),
@@ -284,18 +254,11 @@ with tab_preview:
 
 notes = st.text_area("Optional assessment notes (avoid confidential information)")
 report = dict(
-    version="1.1", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.2", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
-    scenario_buyout_dkk=selected_price,
-    windfall=dict(
-        valuation_m=valuation, change_of_control=change,
-        exit_if_triggered=exit_payment, ip_category=ip,
-        turnover_m=turnover, big_if_triggered=big_payment,
-    ),
-    annual=dict(
-        year=year, sales=sales, taf=fee, gross_royalty=gross,
-        additional_royalty=extra, total=total,
-    ),
+    windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
+                  big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
+    taf_schedule_dkk=dict(taf_schedule),
     notes=notes,
     method="Bilinear interpolation, boundary clamp, 0.1 pp/score, bracketed margin, industry caps; unofficial B1 interpretation",
 )
