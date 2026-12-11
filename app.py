@@ -45,17 +45,19 @@ def new_case(name, values):
     st.session_state.cases[key] = {"name": name, "values": dict(values)}
     st.session_state.active_case = key
     st.session_state.case_picker = key
+    st.session_state.case_name = name
     restore(values)
 
-def switch_case():
+def switch_case(picker_key):
     save_active()
-    key = st.session_state.case_picker
+    key = st.session_state[picker_key]
     st.session_state.active_case = key
+    st.session_state.case_name = st.session_state.cases[key]["name"]
     restore(st.session_state.cases[key]["values"])
 
 def add_case():
     save_active()
-    new_case(st.session_state.case_name.strip() or "Untitled case", DEFAULTS)
+    new_case("Case " + str(len(st.session_state.cases) + 1), DEFAULTS)
 
 def duplicate_case():
     save_active()
@@ -75,6 +77,7 @@ def delete_case():
         key = next(iter(st.session_state.cases))
         st.session_state.active_case = key
         st.session_state.case_picker = key
+        st.session_state.case_name = st.session_state.cases[key]["name"]
         restore(st.session_state.cases[key]["values"])
 
 def reset():
@@ -124,8 +127,10 @@ if "cases" not in st.session_state:
 
 with st.sidebar:
     st.header("Case Manager")
-    st.selectbox("Active case", list(st.session_state.cases), key="case_picker",
-        format_func=lambda k: st.session_state.cases[k]["name"], on_change=switch_case)
+    case_keys = list(st.session_state.cases)
+    picker_key = "case_picker_" + "_".join(case_keys)
+    st.selectbox("Active case", case_keys, index=case_keys.index(st.session_state.active_case), key=picker_key,
+        format_func=lambda k: st.session_state.cases[k]["name"], on_change=switch_case, args=(picker_key,))
     st.text_input("Case name (use anonymised labels)", key="case_name", max_chars=200)
     a,b = st.columns(2)
     a.button("New case", on_click=add_case)
@@ -426,7 +431,7 @@ with tab_preview:
 
 notes = st.text_area("Optional assessment notes (avoid confidential information)", key="notes")
 report = dict(
-    version="1.4", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.4.1", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
                   big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
