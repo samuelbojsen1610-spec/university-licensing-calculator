@@ -84,8 +84,8 @@ col2.metric("Fixed buyout", money(price))
 col3.metric("Buyout within 36 months", money(price * .65))
 col4.metric("Maximum stacking", f"{result['stack']}%")
 
-tab_royalty, tab_buyout, tab_fees, tab_method = st.tabs(
-    ["Royalty calculation", "Buyout & windfalls", "Annual fees", "Matrices & methodology"]
+tab_royalty, tab_buyout, tab_fees, tab_method, tab_preview = st.tabs(
+    ["Royalty calculation", "Buyout & windfalls", "Annual fees", "Matrices & methodology", "Agreement Preview"]
 )
 
 with tab_royalty:
@@ -228,9 +228,63 @@ with tab_method:
         "not an official validation."
     )
 
+with tab_preview:
+    st.header("Patent License Agreement – Model B1 Cover sheet")
+    st.caption("Draft commercial preview · Not a signed agreement")
+    st.warning("Use placeholders only on public deployments. Do not enter confidential invention or personal contact information.")
+    with st.expander("Agreement details (optional)"):
+        effective_year = st.number_input("Effective calendar year", min_value=2000, max_value=2100, value=date.today().year)
+        effective_date = st.text_input("Effective date", placeholder="[Insert Date]")
+        reference = st.text_input("DTU reference", placeholder="[Insert DTU Reference number]")
+        invention = st.text_input("Invention title", placeholder="[Insert Invention (NoI) title]")
+        patent = st.text_input("Patent application number and title", placeholder="[Insert]")
+        jurisdictions = st.text_input("Additional filing jurisdictions")
+        field = st.text_input("Field of use", placeholder="[Insert defined field]")
+        territory = st.text_input("Territory", value="Worldwide")
+    minimum = "USA and EP (validated in at least 5 EP countries at the choice of Licensee or unitary patent)."
+    details = [
+        ("Effective Date", effective_date or "[Insert Date]"),
+        ("Invention Title and Invention Number", "DTU Ref. " + (reference or "[Insert DTU Reference number]") + "\n" + (invention or "[Insert Invention (NoI) title]")),
+        ("Patent Status", "Patent Application No. and Title: " + (patent or "[Insert]") + "\nMinimum Countries: " + minimum + "\nFiling Jurisdictions: " + minimum + (" " + jurisdictions if jurisdictions else "")),
+        ("Territory", territory or "Worldwide"),
+        ("Field of Use", field or "[Insert defined field]"),
+    ]
+    schedule = "\n".join(f"{money(annual(y, 0, rate)[0])} — calendar year {effective_year + y}" + (" and onwards" if y == 5 else "") for y in range(6))
+    terms = [
+        ("External Patent Costs", "The Licensee shall reimburse the Licensor in respect of all External Patent Costs after the Effective Date upon receipt of invoice from the Licensor."),
+        ("Up-front Payment", "DKK 0"),
+        ("Royalty on Net Sales", f"{rate:.6f}".rstrip("0").rstrip(".") + "%"),
+        ("Maximum stacking Royalty", f"{result['stack']}%"),
+        ("Royalty on Sublicense Revenue", "15%"),
+        ("Technology Access Fee", schedule),
+        ("Buy Out Option exercised within 36 months from Effective Date", money(price * .65)),
+        ("Buy Out Option exercised after 36 months from Effective Date", money(price)),
+        ("Exit Windfall Payment", "Business Valuation at exit / Windfall Payment\n<15 MDKK — 375 KDKK\n15–35 MDKK — 750 KDKK\n>35 MDKK — 1.5 MDKK"),
+        ("Big Business Windfall Payment", money(big_payment)),
+    ]
+    st.caption("Big Business Windfall IP category: " + ip + " (change in Buyout & windfalls). Equity omitted; upfront payment fixed at zero under the current calculator scope.")
+    contacts = [
+        ("Licensor Contact – General & Financial Notices", "Technical University of Denmark\nDTU Legal and Technology Transfer\nAtt.: Contract Management\nAnker Engelunds Vej 101\nDK-2800 Kongens Lyngby, Denmark\nE-mail: AOR-Patent-Financial@dtu.dk"),
+        ("Licensor Contact – Invention-Related Notices", "Technical University of Denmark\nDTU Legal and Technology Transfer\nAtt.: Patent Administration\nAnker Engelunds Vej 101\nDK-2800 Kongens Lyngby, Denmark\nE-mail: patentadm@dtu.dk"),
+        ("Licensee Contact – General & Financial Notices", "[Insert Spinout company name and contact details]\nAtt.: [Contact Person]\n[Street Address]\n[Postal Code, City, Country]\nE-mail: [Email Address]"),
+        ("Licensee Contact – Patent-Related Notices", "Att.: [Contact Person]\nE-mail: [Email Address]"),
+    ]
+    from html import escape
+    sections = [("Agreement Details", details), ("Financial Terms", terms), ("Notice Addresses", contacts)]
+    def render_table(title, rows):
+        return "<h3>" + escape(title) + "</h3><table>" + "".join(
+            "<tr><th>" + escape(k) + "</th><td>" + escape(v).replace("\n", "<br>") + "</td></tr>" for k, v in rows
+        ) + "</table>"
+    style = """<style>.deal-sheet {font-family:Arial,sans-serif;color:#172b3b;background:#fff;padding:24px;border:1px solid #d5dce2;border-radius:6px}.deal-sheet h3{background:#e8eef3;color:#172b3b;padding:9px;margin:20px 0 0;font-size:16px}.deal-sheet table{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 12px}.deal-sheet th,.deal-sheet td{border:1px solid #c9d2db;padding:10px;text-align:left;vertical-align:top;overflow-wrap:anywhere;font-size:14px;color:#172b3b}.deal-sheet th{width:39%;background:#f4f6f8;font-weight:600}.deal-sheet td{background:#fff}@media print{.deal-sheet{border:0;padding:0}.deal-sheet tr{break-inside:avoid}}</style>"""
+    body = '<div class="deal-sheet">' + "".join(render_table(title, rows) for title, rows in sections) + "</div>"
+    st.markdown(style + body, unsafe_allow_html=True)
+    st.caption("Calendar year 0 is assumed to be the effective calendar year. Amounts shown to whole DKK; royalty displayed to six decimal places. Confirm final rounding and dates before contracting.")
+    html_doc = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Model B1 draft cover sheet</title>' + style + '</head><body><h1>Patent License Agreement – Model B1 Cover sheet</h1><p>Draft commercial preview — not a signed agreement</p>' + body + '<p>Unofficial calculator output. Confirm final terms, dates and rounding.</p></body></html>'
+    st.download_button("Download printable cover sheet (HTML)", html_doc, file_name="model-b1-cover-sheet.html", mime="text/html")
+
 notes = st.text_area("Optional assessment notes (avoid confidential information)")
 report = dict(
-    version="1.0", date=str(date.today()), inputs=args, calculation=result,
+    version="1.1", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     scenario_buyout_dkk=selected_price,
     windfall=dict(
