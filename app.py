@@ -250,11 +250,62 @@ with tab_preview:
     st.markdown(style + body, unsafe_allow_html=True)
     st.caption("Calendar year 0 is assumed to be the effective calendar year. Amounts shown to whole DKK; royalty displayed to six decimal places. Confirm final rounding and dates before contracting.")
     html_doc = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Model B1 draft cover sheet</title>' + style + '</head><body><h1>Patent License Agreement – Model B1 Cover sheet</h1><p>Draft commercial preview — not a signed agreement</p>' + body + '<p>Unofficial calculator output. Confirm final terms, dates and rounding.</p></body></html>'
+    from io import BytesIO
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    from xml.sax.saxutils import escape as xml_escape
+
+    def cover_sheet_pdf(sections):
+        buffer = BytesIO()
+        doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=42, rightMargin=42,
+                                topMargin=42, bottomMargin=42,
+                                title="Patent License Agreement - Model B1 Cover sheet")
+        styles = getSampleStyleSheet()
+        cell = ParagraphStyle("DealCell", fontName="Helvetica", fontSize=9, leading=12,
+                              textColor=colors.HexColor("#172b3b"), splitLongWords=True)
+        label = ParagraphStyle("DealLabel", parent=cell, fontName="Helvetica-Bold")
+        heading = ParagraphStyle("DealHeading", parent=label, fontSize=11, leading=15)
+        def p(value, style):
+            return Paragraph(xml_escape(str(value)).replace("\n", "<br/>"), style)
+        story = [Paragraph("Patent License Agreement", styles["Title"]),
+                 Paragraph("Model B1 Cover sheet", styles["Heading2"]),
+                 p("Draft commercial preview - not a signed agreement", cell), Spacer(1, 12)]
+        for title, rows in sections:
+            data = [[p(title, heading), ""]] + [[p(k, label), p(v, cell)] for k, v in rows]
+            table = Table(data, colWidths=[doc.width * .39, doc.width * .61],
+                          repeatRows=1, splitByRow=1, splitInRow=1)
+            table.setStyle(TableStyle([
+                ("SPAN", (0, 0), (1, 0)),
+                ("BACKGROUND", (0, 0), (1, 0), colors.HexColor("#e8eef3")),
+                ("BACKGROUND", (0, 1), (0, -1), colors.HexColor("#f4f6f8")),
+                ("GRID", (0, 0), (-1, -1), .5, colors.HexColor("#c9d2db")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]))
+            story.extend([table, Spacer(1, 12)])
+        story.append(p("Unofficial calculator output. Confirm final terms, dates and rounding.", cell))
+        def footer(canvas, doc):
+            canvas.saveState()
+            canvas.setFont("Helvetica", 8)
+            canvas.setFillColor(colors.HexColor("#526577"))
+            canvas.drawString(42, 23, "Model B1 | Draft commercial preview")
+            canvas.drawRightString(A4[0] - 42, 23, f"Page {doc.page}")
+            canvas.restoreState()
+        doc.build(story, onFirstPage=footer, onLaterPages=footer)
+        return buffer.getvalue()
+
+    st.download_button("Download cover sheet (PDF)", cover_sheet_pdf(sections),
+                       file_name="model-b1-cover-sheet.pdf", mime="application/pdf")
     st.download_button("Download printable cover sheet (HTML)", html_doc, file_name="model-b1-cover-sheet.html", mime="text/html")
 
 notes = st.text_area("Optional assessment notes (avoid confidential information)")
 report = dict(
-    version="1.2", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.3", cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
                   big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
