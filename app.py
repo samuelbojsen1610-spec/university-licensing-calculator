@@ -297,27 +297,58 @@ with tab_fees:
     st.caption("TAF is credited against same-year royalty under the active licence.")
 
 with tab_method:
-    st.subheader("Original royalty matrices")
-    pairs = [(sam, cagr), (time, trl), (investment, barriers), (strength, coverage)]
-    for (name, matrix), pair in zip(MATRICES.items(), pairs):
-        with st.expander(name):
-            yy, xx, z = matrix
-            fig = go.Figure(go.Heatmap(
-                x=[str(x) for x in xx], y=[str(y) for y in yy],
-                z=z, text=z, texttemplate="%{text}", colorscale="RdYlGn", zmid=0,
-            ))
-            for i, wi in weights(yy, pair[0]):
-                for j, wj in weights(xx, pair[1]):
-                    if wi * wj > 0:
-                        fig.add_trace(go.Scatter(
-                            x=[str(xx[j])], y=[str(yy[i])], mode="markers",
-                            marker=dict(symbol="square-open", size=28,
-                                        color="black", line=dict(width=2)),
-                            name=f"Weight {wi * wj:.1%}",
-                        ))
-            fig.update_layout(height=360)
-            st.plotly_chart(fig, use_container_width=True)
-            st.write(f"Interpolated score: {interpolate(matrix, *pair):.4f}")
+    st.subheader("Royalty Rate Tool")
+    st.caption("Guideline layout · Page 14 · Black ring = current case position; outlined cells = interpolation contributors.")
+    def guideline_matrix(name, matrix, pair, x_title, y_title, reverse_y=False, reverse_x=False):
+        yy, xx, z = matrix
+        yi = list(range(len(yy)))
+        xi = list(range(len(xx)))
+        if reverse_y:
+            yi.reverse()
+        if reverse_x:
+            xi.reverse()
+        rows = [[z[i][j] for j in xi] for i in yi]
+        yw, xw = weights(yy, pair[0]), weights(xx, pair[1])
+        cy = sum(yi.index(i)*w for i,w in yw)
+        cx = sum(xi.index(j)*w for j,w in xw)
+        fig = go.Figure(go.Heatmap(
+            x=list(range(len(xi))), y=list(range(len(yi))),
+            z=[[(-1 if v<0 else 1 if v>0 else 0) for v in row] for row in rows],
+            zmin=-1, zmax=1, showscale=False,
+            colorscale=[[0,"#f8c5c8"],[.25,"#f8c5c8"],[.25,"#ffeb99"],[.75,"#ffeb99"],[.75,"#c5edc9"],[1,"#c5edc9"]],
+            customdata=rows, hovertemplate="Matrix score: %{customdata}<extra></extra>",
+        ))
+        for i,row in enumerate(rows):
+            for j,v in enumerate(row):
+                fig.add_annotation(x=j,y=i,text=str(v),showarrow=False,
+                    font=dict(size=12,color="#a52832" if v<0 else "#287238" if v>0 else "#946200"))
+        for i,wi in yw:
+            for j,wj in xw:
+                if wi*wj>0:
+                    x,y=xi.index(j),yi.index(i)
+                    fig.add_shape(type="rect",x0=x-.47,x1=x+.47,y0=y-.47,y1=y+.47,
+                        line=dict(color="#34465a",width=1.5,dash="dot"))
+        fig.add_trace(go.Scatter(x=[cx],y=[cy],mode="markers",
+            marker=dict(symbol="circle-open",size=25,color="#111827",line=dict(width=3)),
+            showlegend=False,hovertemplate="Current case<extra></extra>"))
+        fig.update_layout(height=310, margin=dict(l=12,r=12,t=65,b=12),
+            paper_bgcolor="#555555",plot_bgcolor="#ffffff",font=dict(color="white",size=11),
+            title=dict(text=name,x=.03,font=dict(size=15,color="white")),
+            xaxis=dict(side="top",title=dict(text=x_title,font=dict(size=11)),tickmode="array",
+                tickvals=list(range(len(xi))),ticktext=[str(xx[j]) for j in xi],range=[-.5,len(xi)-.5],fixedrange=True),
+            yaxis=dict(title=dict(text=y_title,font=dict(size=11)),tickmode="array",
+                tickvals=list(range(len(yi))),ticktext=[str(yy[i]) for i in yi],range=[len(yi)-.5,-.5],fixedrange=True))
+        st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":False})
+        st.caption(f"Case inputs: {pair[0]:g} / {pair[1]:g} · Interpolated score: {interpolate(matrix,*pair):+.2f}")
+    matrices=list(MATRICES.values())
+    left,right=st.columns(2)
+    with left:
+        guideline_matrix("a.) Supply and demand",matrices[0],(sam,cagr),"Market CAGR (%)","SAM (MDKK)")
+        guideline_matrix("b.) Technology maturity",matrices[1],(time,trl),"TRL – Technology Readiness Level","Time to market (years)",reverse_y=True)
+    with right:
+        guideline_matrix("c.) Required efforts",matrices[2],(investment,barriers),"Entry barriers – challenge level","Investment (MDKK)",reverse_y=True,reverse_x=True)
+        guideline_matrix("d.) IP position",matrices[3],(strength,coverage),"IP coverage (key enabling technology)","IP defendability & strength")
+    st.caption("Inputs outside the matrix are marked at the nearest boundary, consistent with the calculation method.")
     st.subheader("Buyout matrix")
     st.caption("Table 8 — million DKK")
     st.dataframe(pd.DataFrame(BUYOUT[2], index=BUYOUT[0], columns=BUYOUT[1]))
@@ -445,7 +476,7 @@ with tab_preview:
 
 notes = st.text_area("Optional assessment notes (avoid confidential information)", key="notes")
 report = dict(
-    version="1.5", case_name=active_name, cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
+    version="1.6", case_name=active_name, cover_sheet=dict(sections), date=str(date.today()), inputs=args, calculation=result,
     buyout_dkk=price, early_buyout_dkk=price * .65,
     windfall=dict(exit_schedule_dkk=dict(exit_schedule), ip_category=ip,
                   big_business_schedule_dkk=BIG, selected_big_business_dkk=big_payment),
